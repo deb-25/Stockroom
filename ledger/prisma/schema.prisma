@@ -1,0 +1,32 @@
+// Esquema do banco: descreve as tabelas do ledger (livro de movimentos).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Tipos de movimento aceitos pela API.
+enum MovementType {
+  RECEIPT    // entrada de mercadoria
+  ISSUE      // saída
+  ADJUSTMENT // ajuste (precisa de motivo)
+}
+
+// Cada linha é um fato que aconteceu e NUNCA muda (BRD R9 e R10).
+// O estoque não é guardado: ele é calculado somando os movimentos.
+model Movement {
+  id        Int          @id @default(autoincrement())
+  itemId    String       // qual item (depois vira ligação com a tabela de itens)
+  siteId    String       // em qual local/loja
+  quantity  Int          // com sinal: positivo entra, negativo sai
+  type      MovementType
+  reason    String?      // motivo (obrigatório no ajuste)
+  actor     String       // quem fez
+  createdAt DateTime     @default(now()) // quando foi feito
+
+  @@index([itemId, siteId])
+}
