@@ -30,3 +30,45 @@ model Movement {
 
   @@index([itemId, siteId])
 }
+
+// ---------- Recebimento contra pedido de compra (BRD R14, R15, R16, R17) ----------
+
+// Pedido de compra: quem vende (supplier) e para qual local vai a mercadoria.
+model PurchaseOrder {
+  id        Int                 @id @default(autoincrement())
+  supplier  String
+  siteId    String              // local que vai receber
+  createdBy String
+  createdAt DateTime            @default(now())
+  lines     PurchaseOrderLine[]
+}
+
+// Cada linha do pedido: quanto foi pedido e quanto já chegou.
+// Em aberto (open) = orderedQty - receivedQty. O banco também garante
+// que receivedQty nunca passa de orderedQty (CHECK na migration).
+model PurchaseOrderLine {
+  id          Int           @id @default(autoincrement())
+  orderId     Int
+  order       PurchaseOrder @relation(fields: [orderId], references: [id])
+  itemId      String
+  orderedQty  Int
+  receivedQty Int           @default(0)
+  receipts    Receipt[]
+
+  @@index([orderId])
+}
+
+// Cada entrega que chegou (uma linha pode ter várias: entrega parcial é normal).
+// Lote e validade são obrigatórios (R17).
+model Receipt {
+  id        Int               @id @default(autoincrement())
+  lineId    Int
+  line      PurchaseOrderLine @relation(fields: [lineId], references: [id])
+  quantity  Int
+  batchNo   String
+  expiry    DateTime
+  actor     String
+  createdAt DateTime          @default(now())
+
+  @@index([lineId])
+}
