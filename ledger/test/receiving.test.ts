@@ -1,0 +1,110 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { app, prisma } from "../src/app";
+
+let server: Server;
+let base: string;
+
+const newItem = () => `item-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const SITE = "armazem-1";
+
+const send = (path: string, body: object, user: string | null = "pedro") =>
+  fetch(`${base}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(user ? { "x-user": user } : {}) },
+    body: JSON.stringify(body),
+  });
+
+// Cria um pedido com UMA linha e devolve o id da linha.
+async function newOrder(orderedQty: number) {
+  const itemId = newItem();
+  const res = await send("/api/v1/purchase-orders", {
+    supplier: "Fornecedor Teste",
+    siteId: SITE,
+    lines: [{ itemId, orderedQty }],
+  });
+  assert.equal(res.status, 201);
+  const order = (await res.json()) as { id: number; lines: { id: number }[] };
+  return { orderId: order.id, lineId: order.lines[0].id, itemId };
+}
+
+const receive = (lineId: number, quantity: number, extra: object = {}) =>
+  send("/api/v1/receipts", { lineId, quantity, batchNo: "L-001", expiry: "2027-06-30", ...extra });
+
+const getOrder = async (orderId: number) =>
+  (await (await fetch(`${base}/api/v1/purchase-orders/${orderId}`)).json()) as {
+    lines: { orderedQty: number; receivedQty: number; openQty: number }[];
+  };
+
+const stock = async (itemId: string) =>
+  ((await (await fetch(`${base}/api/v1/stock?itemId=${itemId}&siteId=${SITE}`)).json()) as { onHand: number }).onHand;
+
+before(async () => {
+  server = app.listen(0);
+  base = `http://localhost:${(server.address() as AddressInfo).port}`;
+});
+
+after(async () => {
+  server.close();
+  await prisma.$disconnect();
+});
+
+test("receber 3 de 5 salva e mostra 2 ainda em aberto", async () => {
+  const { orderId, lineId, itemId } = await newOrder(5);
+  const res = await receive(lineId, 3);
+  assert.equal(res.status, 201);
+  const body = (await res.json()) as { line: { receivedQty: number; openQty: number } };
+  assert.equal(body.line.receivedQty, 3);
+  assert.equal(body.line.openQty, 2);
+
+  const order = await getOrder(orderId);
+  assert.equal(order.lines[0].openQty, 2);
+  // A mercadoria recebida entrou no estoque (ledger).
+  assert.equal(await stock(itemId), 3);
+});
+
+test("receber além do pedido é recusado e nada muda", async () => {
+  const { orderId, lineId, itemId } = await newOrder(5);
+  assert.equal((await receive(lineId, 3)).status, 201);
+
+  const over = await receive(lineId, 3); // 3 + 3 = 6 > 5
+  assert.equal(over.status, 409);
+
+  const order = await getOrder(orderId);
+  assert.equal(order.lines[0].receivedQty, 3);
+  assert.equal(await stock(itemId), 3);
+});
+
+test("entregas parciais podem completar o pedido, mas não passar dele", async () => {
+  const { orderId, lineId } = await newOrder(5);
+  assert.equal((await receive(lineId, 3)).status, 201);
+  assert.equal((await receive(lineId, 2)).status, 201);
+  assert.equal((await getOrder(orderId)).lines[0].openQty, 0);
+  assert.equal((await receive(lineId, 1)).status, 409);
+});
+
+test("lote e validade são obrigatórios", async () => {
+  const { lineId } = await newOrder(5);
+  assert.equal((await receive(lineId, 1, { batchNo: "" })).status, 400);
+  assert.equal((await receive(lineId, 1, { expiry: undefined })).status, 400);
+  assert.equal((await receive(lineId, 1, { expiry: "não é data" })).status, 400);
+});
+
+test("linha inexistente dá 404 e sem x-user dá 401", async () => {
+  assert.equal((await receive(999999999, 1)).status, 404);
+  const { lineId } = await newOrder(5);
+  const res = await send("/api/v1/receipts", { lineId, quantity: 1, batchNo: "L", expiry: "2027-01-01" }, null);
+  assert.equal(res.status, 401);
+});
+
+test("50 entregas ao mesmo tempo nunca passam do total pedido", async () => {
+  const { orderId, lineId, itemId } = await newOrder(20);
+  const results = await Promise.all(Array.from({ length: 50 }, () => receive(lineId, 1)));
+  const accepted = results.filter((r) => r.status === 201).length;
+  assert.equal(accepted, 20);
+  assert.equal(results.filter((r) => r.status === 409).length, 30);
+  assert.equal((await getOrder(orderId)).lines[0].receivedQty, 20);
+  assert.equal(await stock(itemId), 20);
+});
