@@ -1,5 +1,4 @@
-# Stockroom
-LogicVeda first project
+
 # StockRoom
 Stock control system for Greenkettle Pharmacy Group (LogicVeda).
 
