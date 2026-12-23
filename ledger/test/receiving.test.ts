@@ -147,3 +147,17 @@ test("receber um item não muda o estoque de outro item do mesmo pedido", async 
   assert.equal(await stock(itemA), 4);
   assert.equal(await stock(itemB), 0);
 });
+
+test("lote com validade vencida é recusado (400) e nada é recebido", async () => {
+  const { orderId, lineId, itemId } = await newOrder(5);
+
+  const vencido = await receive(lineId, 2, { expiry: "2020-01-01" });
+  assert.equal(vencido.status, 400);
+
+  // nada mudou: pedido segue todo em aberto e o estoque continua zerado
+  assert.equal((await getOrder(orderId)).lines[0].openQty, 5);
+  assert.equal(await stock(itemId), 0);
+
+  // com validade futura funciona normalmente
+  assert.equal((await receive(lineId, 2, { expiry: "2030-01-01" })).status, 201);
+});
