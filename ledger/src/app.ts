@@ -164,6 +164,10 @@ app.post("/api/v1/receipts", async (req: Request, res: Response) => {
   if (Number.isNaN(expiryDate.getTime())) {
     return res.status(400).json({ error: "expiry is required (use a date like 2027-06-30)" });
   }
+  // Lote com validade já vencida não pode entrar no estoque (BRD R17).
+  if (expiryDate.getTime() <= Date.now()) {
+    return res.status(400).json({ error: "expiry must be a future date" });
+  }
 
   try {
     const result = await prisma.$transaction(async (tx) => {
