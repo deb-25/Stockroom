@@ -10,7 +10,7 @@ const PORT = Number(process.env.PORT) || 4000;
 app.use(express.json());
 
 // Health check endpoint
-app.get("/api/v1/health", (_req, res) => {
+app.get("/", (req, res) => {
   res.status(200).json({
     status: "ok",
     success: true,
