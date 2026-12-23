@@ -108,3 +108,42 @@ test("50 entregas ao mesmo tempo nunca passam do total pedido", async () => {
   assert.equal((await getOrder(orderId)).lines[0].receivedQty, 20);
   assert.equal(await stock(itemId), 20);
 });
+
+test("pedido inexistente dá 404 e quantidade zero ou negativa dá 400", async () => {
+  const res = await fetch(`${base}/api/v1/purchase-orders/999999999`);
+  assert.equal(res.status, 404);
+
+  const { lineId } = await newOrder(5);
+  assert.equal((await receive(lineId, 0)).status, 400);
+  assert.equal((await receive(lineId, -2)).status, 400);
+});
+
+test("pedido sem linhas ou com quantidade inválida é recusado (400)", async () => {
+  const semLinhas = await send("/api/v1/purchase-orders", { supplier: "F", siteId: SITE, lines: [] });
+  assert.equal(semLinhas.status, 400);
+
+  const qtdInvalida = await send("/api/v1/purchase-orders", {
+    supplier: "F",
+    siteId: SITE,
+    lines: [{ itemId: newItem(), orderedQty: 0 }],
+  });
+  assert.equal(qtdInvalida.status, 400);
+});
+
+test("receber um item não muda o estoque de outro item do mesmo pedido", async () => {
+  const itemA = newItem();
+  const itemB = newItem();
+  const res = await send("/api/v1/purchase-orders", {
+    supplier: "F",
+    siteId: SITE,
+    lines: [
+      { itemId: itemA, orderedQty: 10 },
+      { itemId: itemB, orderedQty: 10 },
+    ],
+  });
+  const order = (await res.json()) as { lines: { id: number }[] };
+
+  assert.equal((await receive(order.lines[0].id, 4)).status, 201);
+  assert.equal(await stock(itemA), 4);
+  assert.equal(await stock(itemB), 0);
+});
