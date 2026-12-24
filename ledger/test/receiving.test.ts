@@ -161,3 +161,19 @@ test("lote com validade vencida é recusado (400) e nada é recebido", async () 
   // com validade futura funciona normalmente
   assert.equal((await receive(lineId, 2, { expiry: "2030-01-01" })).status, 201);
 });
+
+test("quantidade gigante e lote com nome enorme dão 400 (e não erro 500)", async () => {
+  const { orderId, lineId } = await newOrder(5);
+
+  const gigante = await receive(lineId, 3_000_000_000);
+  assert.equal(gigante.status, 400);
+
+  const loteLongo = await receive(lineId, 1, { batchNo: "L".repeat(51) });
+  assert.equal(loteLongo.status, 400);
+
+  // nada foi recebido
+  assert.equal((await getOrder(orderId)).lines[0].openQty, 5);
+
+  // um lote com 50 caracteres ainda é aceito
+  assert.equal((await receive(lineId, 1, { batchNo: "L".repeat(50) })).status, 201);
+});
