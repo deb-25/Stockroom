@@ -146,6 +146,10 @@ app.get("/api/v1/purchase-orders/:id", async (req: Request, res: Response) => {
   return res.json({ ...order, lines: order.lines.map(lineView) });
 });
 
+// Limites de segurança do recebimento.
+const MAX_RECEIPT_QTY = 1_000_000;
+const MAX_BATCH_LEN = 50;
+
 // POST /api/v1/receipts  -> recebe uma entrega (parcial ou total) de uma linha do pedido.
 app.post("/api/v1/receipts", async (req: Request, res: Response) => {
   const actor = req.header("x-user")?.trim();
@@ -156,9 +160,16 @@ app.post("/api/v1/receipts", async (req: Request, res: Response) => {
   if (!Number.isInteger(quantity) || quantity <= 0) {
     return res.status(400).json({ error: "quantity must be a positive integer" });
   }
+  // O banco guarda a quantidade como inteiro de 32 bits: um número gigante daria erro 500.
+  if (quantity > MAX_RECEIPT_QTY) {
+    return res.status(400).json({ error: `quantity must be at most ${MAX_RECEIPT_QTY}` });
+  }
   // R17: lote e validade são obrigatórios em toda linha recebida.
   if (typeof batchNo !== "string" || !batchNo.trim()) {
     return res.status(400).json({ error: "batchNo is required" });
+  }
+  if (batchNo.trim().length > MAX_BATCH_LEN) {
+    return res.status(400).json({ error: `batchNo must have at most ${MAX_BATCH_LEN} characters` });
   }
   const expiryDate = typeof expiry === "string" ? new Date(expiry) : new Date(NaN);
   if (Number.isNaN(expiryDate.getTime())) {
