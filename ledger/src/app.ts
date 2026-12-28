@@ -1,9 +1,19 @@
 import express, { Request, Response } from "express";
 import { PrismaClient, MovementType } from "@prisma/client";
+import path from "node:path";
+import { announceStock } from "./realtime";
 
 export const prisma = new PrismaClient();
 export const app = express();
 app.use(express.json());
+// Tela simples do estoque (public/index.html), para ver as mudanças ao vivo.
+app.use(express.static(path.join(process.cwd(), "public")));
+
+// Depois que um movimento foi gravado, calcula o estoque e avisa as telas abertas.
+async function announceFromDb(itemId: string, siteId: string, movementId: number) {
+  const sum = await prisma.movement.aggregate({ _sum: { quantity: true }, where: { itemId, siteId } });
+  announceStock({ itemId, siteId, onHand: sum._sum.quantity ?? 0, movementId });
+}
 
 const TYPES: string[] = ["RECEIPT", "ISSUE", "ADJUSTMENT"];
 
@@ -60,6 +70,7 @@ app.post("/api/v1/movements", async (req: Request, res: Response) => {
       },
       { maxWait: 15000, timeout: 15000 }
     );
+    await announceFromDb(itemId, siteId, movement.id);
     return res.status(201).json(movement);
   } catch (e) {
     if (e instanceof Error && e.message === "NEGATIVE_STOCK") {
@@ -204,12 +215,13 @@ app.post("/api/v1/receipts", async (req: Request, res: Response) => {
         data: { lineId, quantity, batchNo: batchNo.trim(), expiry: expiryDate, actor },
       });
       // A mercadoria entra no estoque: vira um movimento RECEIPT no ledger.
-      await tx.movement.create({
+      const movement = await tx.movement.create({
         data: { itemId: line.itemId, siteId: line.order.siteId, quantity, type: "RECEIPT", actor },
       });
-      return { receipt, line: lineView(line) };
+      return { receipt, line: lineView(line), movement, siteId: line.order.siteId };
     });
-    return res.status(201).json(result);
+    await announceFromDb(result.line.itemId, result.siteId, result.movement.id);
+    return res.status(201).json({ receipt: result.receipt, line: result.line });
   } catch (e) {
     if (e instanceof Error && e.message === "OVER_RECEIPT") {
       return res.status(409).json({ error: "Receiving more than was ordered is not allowed" });
