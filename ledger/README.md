@@ -1,21 +1,36 @@
-# Stock movement ledger
+# StockRoom - stock ledger, receiving and live stock
 
-Append-only stock ledger for StockRoom. Every change is a movement (item, site, quantity, type, actor, timestamp). Stock on hand is never stored; it is the sum of the movements.
+Back end for StockRoom Phase 1 (Greenkettle Pharmacy Group). It keeps the stock of every item in every shop as an **append-only ledger**, lets the warehouse **receive goods against a purchase order** (part deliveries allowed, over-receipt refused), and **pushes stock changes to open screens** in real time.
 
-## Rules
+Stack: Node 22, TypeScript, Express 5, Prisma 6, PostgreSQL 16 (Docker), Socket.io, node:test.
 
-- Movements cannot be edited or deleted: the API has no PUT/PATCH/DELETE routes (405) and database triggers block UPDATE/DELETE/TRUNCATE.
-- ISSUE movements are stored as negative numbers, so a simple SUM gives the stock.
-- Stock never goes below zero (409). A lock per item+site keeps parallel requests safe.
-- Corrections are new ADJUSTMENT movements (a reason is required).
+## How it works
+
+- **Ledger.** Every change of stock is a *movement* (item, site, quantity, type, actor, time). Stock on hand is never stored: it is the sum of the movements.
+- **Nothing is edited or deleted.** The API has no PUT/PATCH/DELETE routes (405) and database triggers block UPDATE, DELETE and TRUNCATE on the movement table. A correction is a new ADJUSTMENT movement with a reason.
+- **ISSUE is stored as a negative number**, so a plain SUM gives the stock.
+- **Stock never goes below zero (409).** A lock per item and site (`pg_advisory_xact_lock`) makes parallel requests wait for each other, so no entry is lost.
+- **Receiving against a purchase order (BRD R14-R17).** Part receipts are normal; open quantity = ordered - received. A receipt above the ordered quantity is refused (409). One conditional `UPDATE` does the sum and the check together, so 50 simultaneous receipts cannot pass the total; a database CHECK is a second guard. Batch number and a future expiry date are required (400 otherwise). Every receipt also creates a RECEIPT movement in the ledger.
+- **Live stock.** After each movement or receipt the API emits `stock:update` over Socket.io with `{ itemId, siteId, onHand, movementId }`. The page at `/` shows the number and updates without a refresh.
 
 ## API
 
-- `POST /api/v1/movements` (header `x-user` is the actor)
-- `GET /api/v1/stock?itemId=&siteId=`
-- `GET /api/v1/movements?itemId=`
+All write routes need the header `x-user` (the actor; 401 if missing).
 
-## Run
+| Method | Route | What it does |
+| --- | --- | --- |
+| POST | `/api/v1/movements` | Register a movement (RECEIPT, ISSUE, ADJUSTMENT) |
+| GET | `/api/v1/stock?itemId=&siteId=` | Stock on hand (sum of movements) |
+| GET | `/api/v1/movements?itemId=` | Movement history (who, when, how much) |
+| POST | `/api/v1/purchase-orders` | Create a purchase order with lines |
+| GET | `/api/v1/purchase-orders/:id` | Order with received and open quantity per line |
+| POST | `/api/v1/receipts` | Receive a delivery (part or full) against an order line |
+
+Socket.io event: `stock:update`.
+
+## Run it
+
+You need Node 22 and Docker.
 
 ```
 cd ledger
@@ -23,7 +38,30 @@ docker compose up -d
 npm install
 npx prisma generate
 npm run db:migrate
+npm run dev
+```
+
+Create a local `.env` file (it is not committed) with the database address:
+
+```
+DATABASE_URL="postgresql://stockroom:<password from docker-compose.yml>@localhost:5432/stockroom"
+```
+
+Open http://localhost:3000 in two browser tabs. Register a movement in one tab and the stock number changes in the other one.
+
+## Tests
+
+```
 npm test
 ```
 
-The database URL goes in a local `.env` file (not committed): `DATABASE_URL="postgresql://stockroom:stockroom_dev@localhost:5432/stockroom"` (use the password from docker-compose.yml).
+20 tests: ledger rules, receiving rules, and real time. They include 50 requests at the same time on one item: no entry is lost, stock stays at or above zero, stock equals the sum of the movements, and the screen ends on the same number.
+
+## Folders
+
+- `src/app.ts` - routes and rules
+- `src/realtime.ts` - Socket.io
+- `src/server.ts` - starts the server
+- `prisma/` - schema and SQL migrations (including the immutability triggers)
+- `public/index.html` - live stock screen
+- `test/` - automatic tests
