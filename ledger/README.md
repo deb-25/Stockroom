@@ -28,23 +28,27 @@ All write routes need the header `x-user` (the actor; 401 if missing).
 
 Socket.io event: `stock:update`.
 
+Health check: `GET /healthz` answers 200 when the server and the database work, and 503 when the database does not respond.
+
+Live demo: https://stockroom-ledger.onrender.com (free plan: the first visit after a pause can take about a minute).
+
 ## Run it
 
 You need Node 22 and Docker.
 
 ```
 cd ledger
+cp .env.example .env
+```
+
+Open `.env` and replace `choose-a-password` with a password of your own, in both lines (the file is not committed). Then:
+
+```
 docker compose up -d
 npm install
 npx prisma generate
 npm run db:migrate
 npm run dev
-```
-
-Create a local `.env` file (it is not committed) with the database address:
-
-```
-DATABASE_URL="postgresql://stockroom:<password from docker-compose.yml>@localhost:5432/stockroom"
 ```
 
 Open http://localhost:3000 in two browser tabs. Register a movement in one tab and the stock number changes in the other one.
@@ -55,7 +59,7 @@ Open http://localhost:3000 in two browser tabs. Register a movement in one tab a
 npm test
 ```
 
-20 tests: ledger rules, receiving rules, and real time. They include 50 requests at the same time on one item: no entry is lost, stock stays at or above zero, stock equals the sum of the movements, and the screen ends on the same number.
+23 tests: ledger rules, receiving rules, real time, and the health check. They include 50 requests at the same time on one item: no entry is lost, stock stays at or above zero, stock equals the sum of the movements, and the screen ends on the same number.
 
 ## Folders
 
