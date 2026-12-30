@@ -9,6 +9,17 @@ app.use(express.json());
 // Tela simples do estoque (public/index.html), para ver as mudanças ao vivo.
 app.use(express.static(path.join(process.cwd(), "public")));
 
+// GET /healthz  -> o Render (ou qualquer pessoa) pergunta "você está vivo?".
+// Responde 200 se o servidor e o banco funcionam, e 503 se o banco não responde.
+app.get("/healthz", async (_req: Request, res: Response) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    return res.json({ status: "ok", time: new Date().toISOString() });
+  } catch {
+    return res.status(503).json({ status: "database_unavailable" });
+  }
+});
+
 // Depois que um movimento foi gravado, calcula o estoque e avisa as telas abertas.
 async function announceFromDb(itemId: string, siteId: string, movementId: number) {
   const sum = await prisma.movement.aggregate({ _sum: { quantity: true }, where: { itemId, siteId } });
