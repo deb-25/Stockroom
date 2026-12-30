@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "dev": "node --env-file=.env --import tsx src/server.ts",
-    "test": "node --env-file=.env --import tsx --test test/ledger.test.ts test/receiving.test.ts test/realtime.test.ts",
+    "test": "node --env-file=.env --import tsx --test test/ledger.test.ts test/receiving.test.ts test/realtime.test.ts test/health.test.ts",
     "typecheck": "tsc --noEmit",
     "db:migrate": "prisma migrate deploy",
     "build": "prisma generate && prisma migrate deploy",
