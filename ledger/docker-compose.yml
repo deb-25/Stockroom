@@ -3,7 +3,8 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: stockroom
-      POSTGRES_PASSWORD: stockroom_dev
+      # The password comes from your local .env file (see .env.example). It is never committed.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your .env file (see .env.example)}
       POSTGRES_DB: stockroom
     ports:
       - "5432:5432"

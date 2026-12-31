@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StockRoom - estoque ao vivo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 40px auto; padding: 0 16px; color: #1f2937; }
+    h1 { font-size: 20px; }
+    label { display: block; margin-top: 12px; font-size: 14px; }
+    input, select, button { font: inherit; padding: 6px 8px; margin-top: 4px; }
+    input, select { width: 100%; box-sizing: border-box; }
+    button { margin-top: 14px; cursor: pointer; }
+    .stock { margin-top: 24px; padding: 20px; border: 1px solid #d1d5db; border-radius: 8px; text-align: center; }
+    .stock .n { font-size: 56px; font-weight: 700; }
+    .flash { background: #dcfce7; transition: background 1.2s; }
+    #status { font-size: 13px; color: #6b7280; margin-top: 8px; }
+    #msg { font-size: 13px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>StockRoom - estoque ao vivo</h1>
+  <label>Item <input id="itemId" value="paracetamol-500" /></label>
+  <label>Local <input id="siteId" value="loja-1" /></label>
+
+  <div class="stock" id="box">
+    <div>Em estoque</div>
+    <div class="n" id="onHand">-</div>
+    <div id="status">conectando...</div>
+  </div>
+
+  <h2 style="font-size:16px;margin-top:28px">Registrar movimento</h2>
+  <label>Tipo
+    <select id="type">
+      <option value="RECEIPT">Entrada (RECEIPT)</option>
+      <option value="ISSUE">Saída (ISSUE)</option>
+      <option value="ADJUSTMENT">Ajuste (ADJUSTMENT)</option>
+    </select>
+  </label>
+  <label>Quantidade <input id="quantity" type="number" value="5" /></label>
+  <label>Motivo (só para ajuste) <input id="reason" /></label>
+  <label>Usuário <input id="user" value="pedro" /></label>
+  <button id="send">Enviar</button>
+  <div id="msg"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let lastMovementId = 0; // ignora avisos mais velhos que o último já mostrado
+
+    function show(n) {
+      $("onHand").textContent = n;
+      $("box").classList.add("flash");
+      setTimeout(() => $("box").classList.remove("flash"), 1200);
+    }
+
+    async function load() {
+      lastMovementId = 0;
+      const q = new URLSearchParams({ itemId: $("itemId").value, siteId: $("siteId").value });
+      const r = await fetch("/api/v1/stock?" + q);
+      show((await r.json()).onHand);
+    }
+
+    const socket = io();
+    socket.on("connect", () => { $("status").textContent = "ao vivo"; load(); });
+    socket.on("disconnect", () => { $("status").textContent = "sem conexão"; });
+    socket.on("stock:update", (u) => {
+      if (u.itemId !== $("itemId").value || u.siteId !== $("siteId").value) return;
+      if (u.movementId < lastMovementId) return;
+      lastMovementId = u.movementId;
+      show(u.onHand);
+    });
+    $("itemId").addEventListener("change", load);
+    $("siteId").addEventListener("change", load);
+
+    $("send").addEventListener("click", async () => {
+      const body = {
+        itemId: $("itemId").value, siteId: $("siteId").value,
+        type: $("type").value, quantity: Number($("quantity").value),
+      };
+      if ($("reason").value) body.reason = $("reason").value;
+      const r = await fetch("/api/v1/movements", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-user": $("user").value },
+        body: JSON.stringify(body),
+      });
+      $("msg").textContent = r.ok ? "Movimento registrado." : "Erro: " + ((await r.json()).error || r.status);
+    });
+  </script>
+</body>
+</html>
